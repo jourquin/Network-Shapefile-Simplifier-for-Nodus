@@ -1,101 +1,16 @@
 # Network Shapefile Simplifier for Nodus
 
-A Python command-line tool for simplifying [Nodus](https://nodus.uclouvain.be) compatible digitized freight transport networks stored as ESRI Shapefiles.
+Tools for simplifying [Nodus](https://nodus.uclouvain.be) compatible digitized freight transport networks stored as ESRI Shapefiles.
 
-The script removes unnecessary intermediate transit nodes from a network and merges the two connected polyline objects when the merge is topologically safe. It was designed for ETISPlus Nodus compatible freight network layer sets such as `iww_*`, `rail_*`, and `road_*`, but it can be reused for any layer set that follows the same naming and attribute conventions.
+This repository contains two implementations of the same simplification logic:
 
-## What the script does
+- a **Python** command-line script using GeoPandas, Shapely, pandas, and pyshp;
+- a **Java** command-line implementation based on Maven and GeoTools.
 
-The tool simplifies a target polyline layer:
+Both implementations simplify a node/arc freight network by removing unnecessary intermediate transit nodes and merging the two connected polyline objects when the merge is topologically safe. They were designed for ETISPlus Nodus-compatible freight network layer sets such as `iww_*`, `rail_*`, and `road_*`, but can be reused for any layer set that follows the same naming and attribute conventions.
 
-```text
-<prefix>_polylines.shp
-```
 
-using a point/node layer:
-
-```text
-<prefix>_points.shp
-```
-
-and, when they exist, one or more optional connector layers. By default the script looks for:
-
-```text
-<prefix>_conl2.shp
-<prefix>_conl3.shp
-```
-
-If these connector layers are not present, the script continues and simplifies the network using only `<prefix>_polylines` and `<prefix>_points`.
-
-A merge is attempted only when two target polylines meet at a removable transit node.
-
-A node is removable when:
-
-1. its `Tranship` attribute is `0`;
-2. exactly two polyline endpoints touch that node when considering both the target layer and any available connector layers;
-3. both touching objects are in `<prefix>_polylines`, not in a connector layer;
-4. the two target polylines can be geometrically merged while preserving the visual path of the original two objects.
-
-When a merge is performed:
-
-- the two line geometries are concatenated into a single `LineString`;
-- one of the original `NUM` identifiers is retained;
-- `NODE1` and `NODE2` are updated to the new start and end nodes;
-- the dropped polyline is removed;
-- the intermediate node is removed from `<prefix>_points`;
-- the process is repeated until no more eligible nodes can be removed.
-
-## Attribute conflict handling
-
-The fields `NUM`, `NODE1`, `NODE2`, and geometry are treated as key/network fields. All other fields in `<prefix>_polylines` are treated as descriptive attributes.
-
-Before merging two polylines, the script compares all descriptive attributes:
-
-- if all descriptive attributes are equal, the merge is automatic;
-- if one or more attributes differ, the behavior depends on `--on-conflict`.
-
-Available conflict policies are:
-
-| Policy | Behavior |
-|---|---|
-| `skip` | Do not merge the two lines; write the differences to a CSV file. This is the default and safest mode. |
-| `prompt` | Ask interactively whether to merge and which line's attributes to keep. |
-| `keep-left` | Merge and keep the descriptive attributes from the first candidate line. |
-| `keep-right` | Merge and keep the descriptive attributes from the second candidate line. |
-
-Conflicts are written to:
-
-```text
-<prefix>_merge_conflicts.csv
-```
-
-with the following columns:
-
-```text
-middle_node,num_left,num_right,attribute,left_value,right_value
-```
-
-## DBF schema preservation
-
-The output shapefiles preserve the original DBF field descriptors of the simplified layers.
-
-This is important because some GIS writers, especially through Fiona/GDAL, may silently widen integer fields. For example, a source field such as:
-
-```text
-NUM,N,10,0
-```
-
-may otherwise become:
-
-```text
-NUM,N,18,0
-```
-
-To avoid this, the script uses `pyshp` for writing the final shapefile records and explicitly copies the source DBF field names, field order, types, widths, and decimal precision.
-
-The script verifies the output DBF structure after writing and raises an error if it does not match the original schema.
-
-## Input layer requirements
+## Input layer convention
 
 For a given prefix, for example `iww`, the input directory must contain the target polyline and point layers:
 
@@ -123,7 +38,7 @@ iww_conl3.dbf
 
 Projection and codepage files such as `.prj` and `.cpg` are copied when present.
 
-The same convention can be used for other prefixes, for example:
+The same convention can be used for other prefixes:
 
 ```text
 rail_polylines.shp
@@ -136,6 +51,29 @@ road_points.shp
 road_conl2.shp     # optional
 road_conl3.shp     # optional
 ```
+
+## Merge rule
+
+Two objects in `<prefix>_polylines` can be merged when:
+
+1. they meet at a node stored in `<prefix>_points`;
+2. the node has `Tranship == 0`;
+3. exactly two arcs touch the node across:
+   - `<prefix>_polylines`, and
+   - all available connector layers requested through `--connectors`;
+4. both touching arcs are in `<prefix>_polylines`, not in connector layers;
+5. the two target polylines can be geometrically merged while preserving the visual path of the original two objects.
+
+If connector layers are absent, the tools evaluate the incidence using the polyline layer alone. If connector layers are present, they are used to block unsafe merges.
+
+When a merge is performed:
+
+- the two line geometries are concatenated into a single line geometry;
+- one of the original `NUM` identifiers is retained;
+- `NODE1` and `NODE2` are updated to the new start and end nodes;
+- the dropped polyline is removed;
+- the intermediate node is removed from `<prefix>_points`;
+- the process is repeated until no more eligible nodes can be removed.
 
 ## Attributes of interest
 
@@ -165,9 +103,55 @@ road_conl3.shp     # optional
 
 Field matching is case-insensitive, so `NUM`, `num`, `Node1`, and `NODE1` are accepted.
 
-## Installation
+## Attribute conflict handling
 
-A conda environment is recommended because GeoPandas depends on compiled GIS libraries.
+The fields `NUM`, `NODE1`, `NODE2`, and geometry are treated as key/network fields. All other fields in `<prefix>_polylines` are treated as descriptive attributes.
+
+Before merging two polylines, all descriptive attributes are compared:
+
+- if all descriptive attributes are equal, the merge is automatic;
+- if one or more attributes differ, the behavior depends on `--on-conflict`.
+
+Available conflict policies are:
+
+| Policy | Behavior |
+|---|---|
+| `skip` | Do not merge the two lines; write the differences to a CSV file. This is the default and safest mode. |
+| `prompt` | Ask interactively whether to merge and which line's attributes to keep. |
+| `keep-left` | Merge and keep the descriptive attributes from the first candidate line. |
+| `keep-right` | Merge and keep the descriptive attributes from the second candidate line. |
+
+Conflicts are written to:
+
+```text
+<prefix>_merge_conflicts.csv
+```
+
+with the following columns:
+
+```text
+middle_node,num_left,num_right,attribute,left_value,right_value
+```
+
+## DBF schema preservation
+
+Both implementations try to preserve the original DBF field descriptors of the simplified layers. 
+
+The Python implementation uses `pyshp` to write the final shapefile records and explicitly copies the source DBF field names, field order, types, widths, and decimal precision.
+
+The Java implementation writes the SHP and SHX files through GeoTools, then overwrites the modified DBF files with an exact DBF writer included in the Java source.
+
+## Python implementation
+
+### Location
+
+```text
+python/simplify_network.py
+```
+
+### Installation
+
+A conda environment is recommended because GeoPandas depends on compiled GIS libraries:
 
 ```bash
 conda create -n network-simplifier -c conda-forge python=3.11 geopandas shapely pandas pyshp
@@ -188,118 +172,193 @@ import shapefile
 
 Do not run `pip install shapefile`; that is not the package name.
 
-## Basic usage
+### Basic usage
+
+From the repository root:
 
 ```bash
-python simplify_network.py \
+python python/simplify_network.py \
   --input-dir /path/to/input_shapefiles \
   --output-dir /path/to/output_shapefiles \
   --prefix iww
 ```
 
-This looks for the default connector layers:
+### Examples
 
-```text
-conl2,conl3
-```
-
-When one or both of them are missing, they are ignored. The default conflict policy is:
-
-```text
-skip
-```
-
-## Examples
-
-### Simplify inland waterway layers
+Simplify inland waterway layers:
 
 ```bash
-python simplify_network.py \
+python python/simplify_network.py \
   --input-dir ./data \
   --output-dir ./output_iww \
   --prefix iww \
   --on-conflict skip
 ```
 
-### Simplify rail layers interactively
+Simplify rail layers interactively:
 
 ```bash
-python simplify_network.py \
+python python/simplify_network.py \
   --input-dir ./data \
   --output-dir ./output_rail \
   --prefix rail \
   --on-conflict prompt
 ```
 
-### Simplify road layers and keep the smallest retained `NUM`
+Simplify road layers and keep the smallest retained `NUM`:
 
 ```bash
-python simplify_network.py \
+python python/simplify_network.py \
   --input-dir ./data \
   --output-dir ./output_road \
   --prefix road \
   --retain-id min-num
 ```
 
-### Run a network without connector layers
-
-If the input directory contains only `<prefix>_polylines` and `<prefix>_points`, the default command works because missing connector layers are ignored:
+Run a network without connector layers:
 
 ```bash
-python simplify_network.py \
+python python/simplify_network.py \
   --input-dir ./data \
-  --output-dir ./output_iww \
-  --prefix iww
-```
-
-You can also explicitly disable connector lookup:
-
-```bash
-python simplify_network.py \
-  --input-dir ./data \
-  --output-dir ./output_iww \
-  --prefix iww \
+  --output-dir ./output_road \
+  --prefix road \
   --connectors ''
 ```
 
-### Use additional connector layers
+Use additional connector layers:
 
 ```bash
-python simplify_network.py \
+python python/simplify_network.py \
   --input-dir ./data \
   --output-dir ./output_iww \
   --prefix iww \
   --connectors conl2,conl3,conl4
 ```
 
-Only connector shapefiles that actually exist are loaded, unless `--require-connectors` is used.
-
-### Dry run
-
-Use `--dry-run` to inspect candidates and conflicts without writing simplified shapefiles:
+Dry run:
 
 ```bash
-python simplify_network.py \
+python python/simplify_network.py \
   --input-dir ./data \
   --output-dir ./dry_run \
   --prefix iww \
   --dry-run
 ```
 
-A conflict CSV is still written to the output directory.
+## Java implementation
 
-## Command-line options
+### Location
+
+The Java implementation uses the standard Maven layout:
+
+```text
+src/main/java/edu/uclouvain/core/nodus/SimplifyNetwork.java
+```
+
+Do not move the Java source outside the Maven `src/main/java/...` tree unless you also change the Maven configuration.
+
+### Requirements
+
+- Java 17 or later
+- Maven 3.8 or later
+- GeoTools dependencies managed through Maven
+
+### Build
+
+From the repository root:
+
+```bash
+mvn -DskipTests package
+```
+
+This creates a shaded runnable JAR in `target/`:
+
+```text
+target/freight-network-simplifier-java-1.0.0.jar
+```
+
+Maven may also create an `original-...jar`. The non-`original` JAR is the shaded executable JAR and is the one normally used with `java -jar`.
+
+### Basic usage
+
+```bash
+java -jar target/freight-network-simplifier-java-1.0.0.jar \
+  --input-dir ./data \
+  --output-dir ./simplified \
+  --prefix iww \
+  --on-conflict skip
+```
+
+### Networks without connector layers
+
+Connector layers are optional by default. This works even if `road_conl2.shp` and `road_conl3.shp` do not exist:
+
+```bash
+java -jar target/freight-network-simplifier-java-1.0.0.jar \
+  --input-dir ./data \
+  --output-dir ./road_simplified \
+  --prefix road
+```
+
+You can also explicitly say that there are no connector layers:
+
+```bash
+java -jar target/freight-network-simplifier-java-1.0.0.jar \
+  --input-dir ./data \
+  --output-dir ./road_simplified \
+  --prefix road \
+  --connectors none
+```
+
+or, on shells where empty strings are convenient:
+
+```bash
+java -jar target/freight-network-simplifier-java-1.0.0.jar \
+  --input-dir ./data \
+  --output-dir ./road_simplified \
+  --prefix road \
+  --connectors ""
+```
+
+### Requiring connector layers
+
+To restore strict behavior and stop if a requested connector layer is missing:
+
+```bash
+java -jar target/freight-network-simplifier-java-1.0.0.jar \
+  --input-dir ./data \
+  --output-dir ./simplified \
+  --prefix iww \
+  --connectors conl2,conl3 \
+  --require-connectors
+```
+
+### Dry run
+
+```bash
+java -jar target/freight-network-simplifier-java-1.0.0.jar \
+  --input-dir ./data \
+  --output-dir ./dry_run \
+  --prefix iww \
+  --dry-run
+```
+
+A dry run does not write simplified shapefiles. It writes the conflict report CSV.
+
+## Common command-line options
+
+Both implementations use the same main options:
 
 | Option | Required | Default | Description |
 |---|---:|---|---|
 | `--input-dir` | yes | none | Directory containing the input shapefiles. |
 | `--output-dir` | yes | none | Directory where the simplified shapefiles and conflict CSV will be written. |
 | `--prefix` | yes | none | Layer prefix, for example `iww`, `rail`, or `road`. |
-| `--connectors` | no | `conl2,conl3` | Comma-separated list of connector suffixes to use when present. Use `--connectors ''` for no connectors. |
+| `--connectors` | no | `conl2,conl3` | Comma-separated list of connector suffixes to use when present. Use `''`, `""`, or `none` depending on implementation/shell. |
 | `--require-connectors` | no | disabled | Treat missing connector layers listed in `--connectors` as an error. |
 | `--on-conflict` | no | `skip` | Conflict policy: `skip`, `prompt`, `keep-left`, or `keep-right`. |
 | `--retain-id` | no | `left` | Which original `NUM` to keep: `left`, `right`, `min-num`, or `max-num`. |
-| `--dry-run` | no | disabled | Report candidates/conflicts without writing simplified layers. |
+| `--dry-run` | no | disabled | Report conflicts without writing simplified layers. |
 
 ## Output files
 
@@ -317,7 +376,7 @@ The target line layer and point layer are rewritten after simplification. Connec
 
 ## Processing summary
 
-After running, the script prints a summary similar to:
+After running, the tools print a summary similar to:
 
 ```text
 Simplification summary
@@ -333,24 +392,25 @@ Simplification summary
   conflict_rows_written: 202
   conflict_csv: output_iww/iww_merge_conflicts.csv
   output_dir: output_iww
-  connector_layers_requested: ['iww_conl2', 'iww_conl3']
-  connector_layers_used: ['iww_conl2', 'iww_conl3']
-  connector_layers_missing: []
+  connector_layers_requested: 2
+  connector_layers_used: 2
+  connector_layers_missing:
 ```
 
 The exact values depend on the network and on the selected conflict policy.
 
 ## Notes and limitations
 
-- The tool works on endpoint topology as defined by `NODE1` and `NODE2`, not by geometric intersection alone.
+- The tools work on endpoint topology as defined by `NODE1` and `NODE2`, not by geometric intersection alone.
 - Nodes with `Tranship != 0` are never deleted.
 - Nodes touched by available connector layers are not removed unless the only two touching objects are both in the target polyline layer.
 - Connector layers are optional. Missing connector layers are ignored by default; use `--require-connectors` if you want missing connector layers to stop the run.
 - If two candidate polylines have different descriptive attributes, the default behavior is conservative: the merge is skipped and logged.
-- The script expects each target geometry to be line-like. It can read `LineString` and mergeable `MultiLineString` geometries.
+- The tools expect each target geometry to be line-like.
 - Always keep a backup of the original shapefiles before running network simplification.
-
 
 ## License
 
-This project is distributed under the MIT License. See the `LICENSE` file for details.
+This project’s own source code is distributed under the MIT License. See the `LICENSE` file for details.
+
+The Java implementation depends on GeoTools, which is a separate third-party dependency with its own license. See `THIRD_PARTY_NOTICES.md` file.
