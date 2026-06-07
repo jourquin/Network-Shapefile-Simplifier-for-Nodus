@@ -7,6 +7,13 @@ This repository contains two implementations of the same simplification logic:
 - a **Python** command-line script using GeoPandas, Shapely, pandas, and pyshp;
 - a **Java** command-line implementation based on Maven and GeoTools.
 
+> [!NOTE]
+>**Since Nodus 8.3 Build20260607, [a full Groovy implementation](https://github.com/jourquin/Nodus/blob/master/scripts/NetworkSimplifier.md) of this tool is provided with the Nodus distribution. Because it runs directly in the Nodus environment with an open project, this script auto-detects the layers to simplify, making the Java and Python implementations provided in this repository obsolete.**
+ 
+
+
+
+
 Both implementations simplify a node/arc freight network by removing unnecessary intermediate transit nodes and merging the two connected polyline objects when the merge is topologically safe. They were designed for ETISPlus Nodus-compatible freight network layer sets such as `iww_*`, `rail_*`, and `road_*`, but can be reused for any layer set that follows the same naming and attribute conventions.
 
 
